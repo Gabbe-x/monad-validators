@@ -3,10 +3,12 @@
 import { useEffect, useState } from "react";
 import { fmtDate, fmtNum, timeAgo } from "@/lib/format";
 import type { Overview } from "@/lib/model";
+import type { NetworkId } from "@/lib/chains";
+import { RecentBlocks } from "./RecentBlocks";
 
 type History = Overview["history"];
 
-export function HistoryCoverage({ history, now }: { history: History; now: number }) {
+export function HistoryCoverage({ history, now, network }: { history: History; now: number; network?: NetworkId }) {
   const [time, setTime] = useState(now);
   useEffect(() => {
     const timer = setInterval(() => setTime(Date.now() / 1000), 30_000);
@@ -27,7 +29,7 @@ export function HistoryCoverage({ history, now }: { history: History; now: numbe
         </div>
         <p className="mt-1 text-muted">
           {history.available ? fmtNum(blocks24h) + " blocks observed in 24h" : "No samples in the last 24h"}
-          {lastObservedAt !== null ? " · " + fmtDate(lastObservedAt) : ""}
+          {lastObservedAt !== null ? <span className="whitespace-nowrap"> · {fmtDate(lastObservedAt)}</span> : null}
         </p>
       </div>
       <div className="min-w-0 w-full sm:w-64">
@@ -42,6 +44,7 @@ export function HistoryCoverage({ history, now }: { history: History; now: numbe
           <span>{coveredHours}/24 hours sampled</span><span>Gray = no samples</span>
         </div>
       </div>
+      {network ? <RecentBlocks key={network} network={network} /> : null}
     </section>
   );
 }

@@ -4,7 +4,7 @@ import { Header } from "@/components/Header";
 import { HistoryCoverage, HourlyChart } from "@/components/History";
 import { Empty, Stat, ValidatorName } from "@/components/ui";
 import { isNetworkId, NETWORKS, PROTOCOL } from "@/lib/chains";
-import { fmtCompact, fmtDate, fmtDuration, fmtNum, fmtPct, timeAgo } from "@/lib/format";
+import { fmtCompact, fmtDate, fmtDuration, fmtNum, fmtPct } from "@/lib/format";
 import { getEpochView, type ValidatorRow } from "@/lib/model";
 
 export const revalidate = 60;
@@ -32,7 +32,7 @@ export default async function EpochPage({ params }: Props) {
           {v.epoch.inEpochDelayPeriod
             ? `The boundary at block ${fmtNum(v.epoch.epoch * PROTOCOL.epochLengthBlocks - 1)} has passed. Epoch ${v.epoch.epoch + 1} starts after the 5,000-round delay.`
             : "Delegations, undelegations and commission changes submitted now take effect in epoch " + (v.epoch.epoch + 1) + "."}
-          {" "}Refreshed {timeAgo(v.generatedAt)}.
+          {" "}Block time {fmtDate(v.head.timestamp, true)}.
         </p>
 
         <div className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -83,7 +83,7 @@ export default async function EpochPage({ params }: Props) {
           )}
         </section>
 
-        <HistoryCoverage history={v.history} now={v.generatedAt} />
+        <HistoryCoverage history={v.history} now={v.generatedAt} network={network} />
         <div className="mt-4 grid gap-4 lg:grid-cols-3">
           <section className="card p-4 lg:col-span-1">
             <h2 className="text-sm font-medium text-muted">Blocks observed per hour, last 7 days</h2>

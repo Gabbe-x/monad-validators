@@ -5,7 +5,7 @@ import { Header } from "@/components/Header";
 import { ValidatorTable } from "@/components/ValidatorTable";
 import { Stat } from "@/components/ui";
 import { isNetworkId, NETWORKS, PROTOCOL } from "@/lib/chains";
-import { fmtCompact, fmtDuration, fmtNum, fmtPct, timeAgo } from "@/lib/format";
+import { fmtCompact, fmtDate, fmtDuration, fmtNum, fmtPct } from "@/lib/format";
 import { getOverview } from "@/lib/model";
 
 export const revalidate = 60;
@@ -34,8 +34,8 @@ export default async function NetworkPage({ params, searchParams }: Props) {
           <div>
             <h1 className="text-2xl font-semibold">{NETWORKS[network].name} validators</h1>
             <p className="mt-1 text-sm text-muted">
-              Chain {o.chainId} · block <span className="num">{fmtNum(o.head.number)}</span> {timeAgo(o.head.timestamp, o.generatedAt)} · overview refreshed{" "}
-              {timeAgo(o.generatedAt)}
+              Chain {o.chainId} · block <span className="num">{fmtNum(o.head.number)}</span> ·{" "}
+              <span className="whitespace-nowrap">{fmtDate(o.head.timestamp, true)}</span>
             </p>
           </div>
         </div>
@@ -49,7 +49,7 @@ export default async function NetworkPage({ params, searchParams }: Props) {
           <Stat label="Block time" value={`${o.head.blockTimeSec.toFixed(2)} s`} sub="average over 100 blocks" />
         </div>
 
-        <HistoryCoverage history={o.history} now={o.generatedAt} />
+        <HistoryCoverage history={o.history} now={o.generatedAt} network={network} />
         <div className="mt-4">
           <ValidatorTable key={network + query} network={network} rows={o.validators} initialQuery={query} generatedAt={o.generatedAt} />
         </div>

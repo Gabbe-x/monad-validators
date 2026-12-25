@@ -11,6 +11,20 @@ export function json(data: unknown, maxAge: number, status = 200) {
   });
 }
 
+/** Keep transient RPC failures out of caches and preserve JSON + CORS for clients. */
+export async function readApi(load: () => Promise<unknown>, maxAge: number, missing?: string) {
+  try {
+    const data = await load();
+    if (missing && data === null) return json({ error: missing }, 0, 404);
+    return json(data, maxAge);
+  } catch (error) {
+    console.error("Could not read Monad data", error instanceof Error ? error.name : "unknown error");
+    const response = json({ error: "Monad data is temporarily unavailable. Please retry." }, 0, 503);
+    response.headers.set("Retry-After", "15");
+    return response;
+  }
+}
+
 export function badNetwork(network: string) {
   return json({ error: `unknown network '${network}', expected mainnet or testnet` }, 0, 404);
 }

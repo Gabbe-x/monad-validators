@@ -7,10 +7,13 @@ The explorer combines live data from the [Monad staking precompile](https://docs
 ## For operators
 
 - **Validators** lists registered validators, current voting weight, commission and production. Search by exact ID (`97` or `#97`), name or auth address. Export the visible rows in their current sort order as CSV. Click an auth address to inspect its delegations.
+- **Check last 60 blocks** on the overview or epoch page reads recent proposals independently of the scheduled history. It shows the observed count, UTC time, proposer and links to the block and validator. Refresh on demand.
 - **Validator details** shows on-chain keys, flags, stake, a seven-day hourly chart, epoch totals and a paginated sample of delegators. Use the pointer or arrow keys to inspect an hour. Gaps in the line indicate missing observations.
 - **Epochs** shows the next boundary estimate, candidates, and the most recent 30 observed epochs. Joining and leaving validators are shown once the next set has been determined.
 - **Delegator lookup** shows active and pending stake, rewards and withdrawal request IDs 0–255 for each validator returned by `getDelegations`. Fully exited validators may be absent from that list. The request’s activation epoch is `withdrawEpoch`. The [withdrawal delay](https://docs.monad.xyz/monad-arch/consensus/staking) is applied to obtain `claimableEpoch`.
 - **API** provides `/api/<network>/validators`, `/validator/<id>`, `/epoch`, `/delegator/<address>` and `/blocks` under the same network prefix. The blocks endpoint shows the latest 60 proposals. The explorer uses MON and percentages for display. Raw on-chain amounts are wei strings.
+
+API failures return JSON. A 400 indicates an invalid argument and 404 an unknown resource. For a 503, wait for the `Retry-After` interval before retrying. Error responses are uncached.
 
 ## How to read the data
 

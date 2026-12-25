@@ -58,8 +58,8 @@ export function fmtDuration(seconds: number): string {
   return `${m}m ${s % 60}s`;
 }
 
-export function fmtDate(unixSeconds: number): string {
-  return new Date(unixSeconds * 1000).toISOString().replace("T", " ").slice(0, 16) + " UTC";
+export function fmtDate(unixSeconds: number, withSeconds = false): string {
+  return new Date(unixSeconds * 1000).toISOString().replace("T", " ").slice(0, withSeconds ? 19 : 16) + " UTC";
 }
 
 export function isAddress(s: string): boolean {

@@ -439,7 +439,7 @@ export const getDelegatorView = cacheFor(buildDelegatorView, 30);
 export interface LiveProposers {
   from: number;
   to: number;
-  blocks: { number: number; proposer: number; name: string | null }[];
+  blocks: { number: number; timestamp: number; proposer: number; name: string | null }[];
 }
 
 async function buildLiveProposers(network: NetworkId): Promise<LiveProposers> {
@@ -450,9 +450,12 @@ async function buildLiveProposers(network: NetworkId): Promise<LiveProposers> {
   const names = history?.registry.byId ?? {};
   const blocks = [];
   for (let b = to; b >= from; b--) {
-    const p = rewards.get(b)?.proposer;
-    if (p !== undefined) blocks.push({ number: b, proposer: p, name: names[p]?.name ?? null });
+    const reward = rewards.get(b);
+    if (!reward) continue;
+    const { timestamp, proposer } = reward;
+    blocks.push({ number: b, timestamp, proposer, name: names[proposer]?.name ?? null });
   }
+  if (!blocks.length) throw new Error("Missing recent proposal data");
   return { from, to, blocks };
 }
 

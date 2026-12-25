@@ -24,6 +24,7 @@ export default async function ApiDocs({ params }: { params: Promise<{ network: s
           Every page on this site is backed by a JSON endpoint. Responses are cached on the server for the listed time and served with CORS headers, so they can be
           used directly from browsers, bots and dashboards. Amounts are in MON unless a field name ends in <code>Wei</code>. Raw on-chain values inside{" "}
           <code>onchain</code> are wei as decimal strings.
+          Temporary data failures return HTTP 503 with a <code>Retry-After</code> header.
         </p>
         <div className="card mt-6 divide-y divide-line">
           {endpoints.map((e) => (

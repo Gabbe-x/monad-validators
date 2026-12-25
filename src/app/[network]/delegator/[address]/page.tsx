@@ -5,7 +5,7 @@ import type { Address } from "viem";
 import { Header } from "@/components/Header";
 import { Empty, Stat, StatusBadge, ValidatorName } from "@/components/ui";
 import { isNetworkId, NETWORKS } from "@/lib/chains";
-import { fmtNum, fmtPct, isAddress, shortAddr, timeAgo } from "@/lib/format";
+import { fmtDate, fmtNum, fmtPct, isAddress, shortAddr } from "@/lib/format";
 import { getDelegatorView } from "@/lib/model";
 
 export const revalidate = 30;
@@ -30,7 +30,7 @@ export default async function DelegatorPage({ params }: Props) {
         <div className="mb-1 text-sm text-muted"><Link href={`/${network}/delegator`} className="hover:text-fg">Delegator lookup</Link></div>
         <h1 className="font-mono text-xl font-semibold break-all">{v.address}</h1>
         <p className="mt-1 text-sm text-muted">
-          <a className="text-accent-2 hover:underline" href={net.explorer.address(v.address)} target="_blank" rel="noopener">View on {net.explorer.name}</a> · epoch {v.epoch} · refreshed {timeAgo(v.generatedAt)}
+          <a className="text-accent-2 hover:underline" href={net.explorer.address(v.address)} target="_blank" rel="noopener noreferrer">View on {net.explorer.name}</a> · epoch {v.epoch} · {fmtDate(v.generatedAt, true)}
         </p>
 
         <div className="mt-5 grid grid-cols-2 gap-3 md:grid-cols-4">
