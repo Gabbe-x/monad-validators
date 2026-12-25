@@ -31,7 +31,8 @@ The mainnet client prefers archive providers for historical calls. It excludes t
 
 - `history.lastObservedAt` is the latest sampled block time in Unix seconds. `history.updatedAt` is the collector’s write time. Either may lag the live chain head.
 - `history.blocks24h` counts observed blocks. Validator counts are null when there are no observations in the window. Rolling totals use hourly buckets plus available five-minute buckets at the leading edge for 1h and 24h. They omit the oldest partial bucket. The 7d window uses hourly resolution.
-- Each published file contains seven days of hourly buckets, 25 hours of five-minute buckets, up to 30 epoch records, and [validator registry](https://github.com/monad-developers/validator-info) data checked every six hours. A registry outage preserves known names.
+- Each published file contains seven days of hourly buckets, 25 hours of five-minute buckets and [validator registry](https://github.com/monad-developers/validator-info) data checked every six hours. A registry outage preserves known names.
+- Epoch tables show up to 30 entries. The collector also keeps the stake snapshots for all epochs referenced by the hourly buckets so the seven-day expectation uses the weights from the entire window.
 - `scan.gaps` lists known unobserved block ranges, inclusive. `scan.blocksScanned` counts new blocks within the primary window. `scan.repairedBlocks` counts older observations added in the same run. A delayed or partial run leaves unprocessed heights eligible for repair.
 
 ## Development

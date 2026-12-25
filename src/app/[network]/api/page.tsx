@@ -39,7 +39,7 @@ export default async function ApiDocs({ params }: { params: Promise<{ network: s
           GitHub Actions requests a collection every 10 minutes. Runs may be delayed. Check <code>history.lastObservedAt</code>
           {" "}and <code>history.hourlyCoverage</code> separately from the live head. The{" "}
           <a className="text-accent-2 hover:underline" href="https://github.com/Gabbe-x/monad-validators/tree/data">data branch</a>{" "}
-          includes hourly proposer counts for 7 days, stake snapshots for 30 epochs and the validator registry.
+          includes hourly proposer counts for 7 days, stake snapshots for the epochs in that window and the validator registry.
           Each file lists the remaining unobserved ranges in <code>scan.gaps</code>.
         </p>
         <pre className="card mt-3 overflow-x-auto p-4 text-xs">{`https://raw.githubusercontent.com/Gabbe-x/monad-validators/data/${network}.json`}</pre>

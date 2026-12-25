@@ -11,6 +11,7 @@ import type { Address } from "viem";
 import { NETWORKS, type NetworkId } from "./chains";
 import { commissionPct, toMon } from "./format";
 import { getHistory, type RegistryEntry } from "./history";
+import { recentEpochs } from "./history-data";
 import {
   getDelegations,
   getDelegatorPositions,
@@ -253,9 +254,7 @@ async function buildValidatorDetail(network: NetworkId, id: number): Promise<Val
     const expected = totals.expected(id, share);
     return { label: String(label), blocks: mine, observed: totals.total, expected, ratio: expected > 0 ? mine / expected : null };
   });
-  const epochHistory = (history?.epochs ?? [])
-    .slice()
-    .sort((a, b) => b.epoch - a.epoch)
+  const epochHistory = recentEpochs(history)
     .map((e) => {
       const stakeWei = e.stake[String(id)];
       const total = Object.values(e.stake).reduce((a, s) => a + BigInt(s), 0n);
@@ -323,9 +322,7 @@ async function buildEpochView(network: NetworkId): Promise<EpochView> {
   const rows = overview.validators;
   const names = new Map(rows.map((r) => [r.id, r.name]));
   const active = rows.filter((r) => r.inConsensus);
-  const epochs = (history?.epochs ?? [])
-    .slice()
-    .sort((a, b) => b.epoch - a.epoch)
+  const epochs = recentEpochs(history)
     .map((e) => {
       const top = Object.entries(e.p).sort((a, b) => b[1] - a[1])[0];
       return {

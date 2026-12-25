@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { afterHeight, expired, mergeScan, planScan, remainingGaps, type Range } from "../collector/history";
 import { PROTOCOL } from "../src/lib/chains";
-import { isHistoryFile, type HistoryFile } from "../src/lib/history-data";
+import { isHistoryFile, recentEpochs, type HistoryFile } from "../src/lib/history-data";
+import { epochWeights, proposerTotals } from "../src/lib/production";
 import { decodeRewards, getRewards, LOG_BATCH_SIZE, SYSTEM_SENDER, type Reward } from "../src/lib/rewards";
 
 const snapshot = { valset: [1, 2], stake: { "1": "60", "2": "40" } };
@@ -86,6 +87,33 @@ test("repair updates the first timestamp and splits exact block times across hou
   const next = { ...prev, ...result, head: 13, headTimestamp: 3602 };
   assert.deepEqual(planScan(next, 13, 2, 10).batches, [[2, 4]]);
   assert.throws(() => mergeScan(next, planScan(next, 13, 2, 10), 3602, observed(5), snapshots));
+});
+
+test("weekly production retains the stake of older hours outside the 30 displayed epochs", () => {
+  const history: HistoryFile = {
+    ...prev,
+    hours: [
+      { t: 0, blocks: 10, p: { "1": 10 }, epochs: { "1": 10 } },
+      { t: 7 * 86400, blocks: 10, p: { "2": 10 }, epochs: { "41": 10 } },
+    ],
+    epochs: Array.from({ length: 41 }, (_, i) => ({
+      ...prev.epochs[0], epoch: i + 1,
+      stake: i === 0 ? { "1": "90", "2": "10" } : snapshot.stake,
+    })),
+  };
+  const plan = planScan(history, history.head, 1, 0);
+  const full = mergeScan(history, plan, 7 * 86400, new Map(), new Map());
+  const shown = recentEpochs({ ...history, ...full });
+  assert.equal(shown.length, 30);
+  assert.equal(shown[0].epoch, 41);
+  assert.equal(shown.at(-1)?.epoch, 12);
+  assert.equal(full.epochs.length, 31);
+  assert.equal(full.epochs[0].epoch, 1);
+  assert.equal(proposerTotals(full.hours, epochWeights(full.epochs)).expected(1, 0.6), 15);
+  const next = mergeScan({ ...history, ...full }, plan, 7 * 86400 + 3600, new Map(), new Map());
+  assert.equal(next.epochs.length, 30);
+  assert.equal(next.epochs[0].epoch, 12);
+  assert.deepEqual(recentEpochs(null), []);
 });
 
 test("missing heights survive partial scans and stale hours expire by time", () => {

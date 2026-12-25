@@ -4,6 +4,13 @@
  */
 import type { NetworkId } from "./chains";
 
+/** Epoch tables have a fixed size. A week of observations can span more epochs. */
+export const EPOCH_TABLE_SIZE = 30;
+
+export function recentEpochs(history: HistoryFile | null) {
+  return (history?.epochs ?? []).slice().sort((a, b) => b.epoch - a.epoch).slice(0, EPOCH_TABLE_SIZE);
+}
+
 export interface RegistryEntry {
   id: number;
   name: string;

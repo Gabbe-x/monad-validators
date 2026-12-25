@@ -1,17 +1,16 @@
-import type { EpochRecord, HistoryFile, HourBucket } from "../src/lib/history";
+import { EPOCH_TABLE_SIZE, type EpochRecord, type HistoryFile, type HourBucket } from "../src/lib/history-data";
 import { LOG_BATCH_SIZE, type Reward } from "../src/lib/rewards";
 
 export type Range = [number, number]; // Inclusive
 export type StakeSnapshot = Pick<EpochRecord, "stake" | "valset">;
 type Previous = Pick<HistoryFile, "head" | "scan">;
 const HOURS_KEPT = 7 * 24;
-const EPOCHS_KEPT = 30;
 
 /** A repair can stop once both retained windows have been left behind.
  * Block timestamps determine the time cutoff even if network speed changes. */
 export function expired(reward: Reward, tip: { epoch: number; timestamp: number }) {
   const firstHour = Math.floor(tip.timestamp / 3600) - HOURS_KEPT;
-  return reward.epoch <= tip.epoch - EPOCHS_KEPT && reward.timestamp < firstHour * 3600;
+  return reward.epoch <= tip.epoch - EPOCH_TABLE_SIZE && reward.timestamp < firstHour * 3600;
 }
 
 export function afterHeight(ranges: Range[], height: number): Range[] {
@@ -134,13 +133,18 @@ export function mergeScan(
     if (block >= plan.primaryFrom) blocksScanned++;
     lastObservedAt = Math.max(lastObservedAt, timestamp);
   }
+  // Weekly expectations use every epoch represented in the retained hours,
+  // including those older than the rows visible on the epoch page.
+  const hourly = hours.values();
+  const weighted = new Set(hourly.flatMap((h) => Object.keys(h.epochs ?? {}).map(Number)));
+  const ordered = Array.from(epochs.values()).sort((a, b) => a.epoch - b.epoch);
   return {
     scan: {
       fromBlock: plan.primaryFrom, toBlock: plan.head, blocksScanned,
       repairedBlocks: observed.size - blocksScanned, lastObservedAt, gaps,
     },
-    hours: hours.values(),
+    hours: hourly,
     recent: recent.values(),
-    epochs: Array.from(epochs.values()).sort((a, b) => a.epoch - b.epoch).slice(-EPOCHS_KEPT),
+    epochs: ordered.filter((e, i) => i >= ordered.length - EPOCH_TABLE_SIZE || weighted.has(e.epoch)),
   };
 }
