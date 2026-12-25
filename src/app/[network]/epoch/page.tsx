@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Header } from "@/components/Header";
-import { Empty, Sparkline, Stat, ValidatorName } from "@/components/ui";
+import { HistoryCoverage, HourlyChart } from "@/components/History";
+import { Empty, Stat, ValidatorName } from "@/components/ui";
 import { isNetworkId, NETWORKS, PROTOCOL } from "@/lib/chains";
 import { fmtCompact, fmtDate, fmtDuration, fmtNum, fmtPct, timeAgo } from "@/lib/format";
 import { getEpochView, type ValidatorRow } from "@/lib/model";
@@ -29,7 +30,7 @@ export default async function EpochPage({ params }: Props) {
         <h1 className="text-2xl font-semibold">Epoch {v.epoch.epoch}</h1>
         <p className="mt-1 text-sm text-muted">
           {v.epoch.inEpochDelayPeriod
-            ? `The boundary block ${fmtNum(v.epoch.epoch * PROTOCOL.epochLengthBlocks)} has passed; epoch ${v.epoch.epoch + 1} starts after the 5,000-round delay.`
+            ? `The boundary at block ${fmtNum(v.epoch.epoch * PROTOCOL.epochLengthBlocks - 1)} has passed. Epoch ${v.epoch.epoch + 1} starts after the 5,000-round delay.`
             : "Delegations, undelegations and commission changes submitted now take effect in epoch " + (v.epoch.epoch + 1) + "."}
           {" "}Refreshed {timeAgo(v.generatedAt)}.
         </p>
@@ -41,19 +42,23 @@ export default async function EpochPage({ params }: Props) {
             value={v.epoch.boundaryBlock !== null ? fmtNum(v.epoch.boundaryBlock) : "–"}
             sub={v.epoch.blocksToBoundary !== null ? `${fmtNum(v.epoch.blocksToBoundary)} blocks left${eta ? `, ~${eta}` : ""}` : ""}
           />
-          <Stat label="Active set" value={`${v.activeCount} / ${PROTOCOL.activeValsetSize}`} sub={`next epoch: ${v.snapshotCount}`} />
-          <Stat label="Min stake in active set" value={`${fmtCompact(v.minActiveStake)} MON`} sub="stake needed to enter the top 200" />
+          <Stat label="Active set" value={`${v.activeCount} / ${PROTOCOL.activeValsetSize}`} sub={v.nextCount === null ? "next set pending boundary" : `${v.nextCount} active next epoch`} />
+          <Stat label="Min stake in active set" value={`${fmtCompact(v.minActiveStake)} MON`} sub="lowest current voting weight" />
         </div>
         {progress !== null ? (
-          <div className="mt-3 h-2 w-full overflow-hidden rounded bg-panel-2" title={`${progress.toFixed(1)}% of the epoch elapsed`}>
+          <div className="mt-3 h-2 w-full overflow-hidden rounded bg-panel-2" title={`${progress.toFixed(1)}% of interval to the next boundary`}>
             <div className="h-full bg-accent" style={{ width: `${progress}%` }} />
           </div>
         ) : null}
 
-        <div className="mt-6 grid gap-4 lg:grid-cols-2">
-          <SetList network={network} title={`Joining next epoch (${v.joining.length})`} rows={v.joining} empty="No validators are joining the active set next epoch." />
-          <SetList network={network} title={`Leaving next epoch (${v.leaving.length})`} rows={v.leaving} empty="No validators are leaving the active set next epoch." />
-        </div>
+        {v.nextCount === null ? (
+          <p className="mt-4 text-sm text-muted">Joining and leaving validators will appear after the next boundary block.</p>
+        ) : (
+          <div className="mt-6 grid gap-4 lg:grid-cols-2">
+            <SetList network={network} title={`Joining next epoch (${v.joining.length})`} rows={v.joining} empty="No validators are joining next epoch." />
+            <SetList network={network} title={`Leaving next epoch (${v.leaving.length})`} rows={v.leaving} empty="No validators are leaving next epoch." />
+          </div>
+        )}
 
         <section className="card mt-6">
           <h2 className="border-b border-line px-4 py-3 text-sm font-medium">Candidates outside the active set ({v.waiting.length})</h2>
@@ -74,18 +79,16 @@ export default async function EpochPage({ params }: Props) {
               </table>
             </div>
           ) : (
-            <Empty>Every registered validator is in the active set.</Empty>
+            <Empty>No candidates are waiting outside the active set.</Empty>
           )}
         </section>
 
-        <div className="mt-6 grid gap-4 lg:grid-cols-3">
+        <HistoryCoverage history={v.history} now={v.generatedAt} />
+        <div className="mt-4 grid gap-4 lg:grid-cols-3">
           <section className="card p-4 lg:col-span-1">
             <h2 className="text-sm font-medium text-muted">Blocks observed per hour, last 7 days</h2>
             {v.hours.length > 1 ? (
-              <>
-                <div className="mt-3"><Sparkline points={v.hours.map((h) => h.blocks)} height={100} /></div>
-                <div className="mt-1 flex justify-between text-xs text-muted"><span>{fmtDate(v.hours[0].t)}</span><span>{fmtDate(v.hours[v.hours.length - 1].t)}</span></div>
-              </>
+              <HourlyChart points={v.hours.map((h) => ({ t: h.t, value: h.blocks }))} label="observed" />
             ) : (
               <Empty>No history yet.</Empty>
             )}
@@ -95,7 +98,7 @@ export default async function EpochPage({ params }: Props) {
             {v.epochs.length ? (
               <div className="table-wrap">
                 <table className="data">
-                  <thead><tr><th>Epoch</th><th>Started</th><th>Blocks</th><th className="text-right">Observed</th><th className="text-right">Active set</th><th className="text-right">Total stake</th><th>Top proposer</th></tr></thead>
+                  <thead><tr><th>Epoch</th><th>First observed</th><th>Blocks</th><th className="text-right">Observed</th><th className="text-right">Active set</th><th className="text-right">Total stake</th><th>Top proposer</th></tr></thead>
                   <tbody>
                     {v.epochs.map((e) => (
                       <tr key={e.epoch}>
@@ -128,13 +131,13 @@ function SetList({ network, title, rows, empty }: { network: string; title: stri
       {rows.length ? (
         <div className="table-wrap">
           <table className="data">
-            <thead><tr><th>Validator</th><th className="text-right">Consensus stake</th><th className="text-right">Snapshot stake</th><th className="text-right">Commission</th></tr></thead>
+            <thead><tr><th>Validator</th><th className="text-right">Consensus stake</th><th className="text-right">Next stake</th><th className="text-right">Commission</th></tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id}>
                   <td><ValidatorName network={network} id={r.id} name={r.name} logo={r.logo} /></td>
                   <td className="num text-right">{fmtCompact(r.consensusStake)}</td>
-                  <td className="num text-right">{fmtCompact(r.snapshotStake)}</td>
+                  <td className="num text-right">{fmtCompact(r.nextStake ?? 0)}</td>
                   <td className="num text-right">{fmtPct(r.commission, 1)}</td>
                 </tr>
               ))}

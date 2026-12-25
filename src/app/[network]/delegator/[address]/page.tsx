@@ -71,6 +71,9 @@ export default async function DelegatorPage({ params }: Props) {
 
         <section className="card mt-6">
           <h2 className="border-b border-line px-4 py-3 text-sm font-medium">Withdrawal requests</h2>
+          <p className="px-4 py-2 text-xs text-muted">
+            Checks request IDs 0–255 for each validator returned by the delegation list. Fully exited validators may be absent.
+          </p>
           {v.withdrawals.length ? (
             <div className="table-wrap">
               <table className="data">
@@ -81,15 +84,15 @@ export default async function DelegatorPage({ params }: Props) {
                       <td><ValidatorName network={network} id={w.valId} name={w.name} /></td>
                       <td className="num">{w.withdrawId}</td>
                       <td className="num text-right">{fmtNum(w.amount, 4)}</td>
-                      <td className="num text-right">{w.withdrawEpoch}</td>
-                      <td>{w.claimable ? <span className="text-ok">ready to withdraw</span> : <span className="text-warn">waiting ({w.withdrawEpoch - v.epoch} epoch{w.withdrawEpoch - v.epoch === 1 ? "" : "s"})</span>}</td>
+                      <td className="num text-right">{w.claimableEpoch}</td>
+                      <td>{w.claimable ? <span className="text-ok">ready to withdraw</span> : <span className="text-warn">waiting ({w.claimableEpoch - v.epoch} epoch{w.claimableEpoch - v.epoch === 1 ? "" : "s"})</span>}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           ) : (
-            <Empty>No pending withdrawal requests.</Empty>
+            <Empty>No pending requests found for the listed validators.</Empty>
           )}
         </section>
       </main>

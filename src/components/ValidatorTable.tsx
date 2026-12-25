@@ -1,6 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
+import { validatorCsv } from "@/lib/csv";
 import type { ValidatorRow } from "@/lib/model";
 import { fmtCompact, fmtNum, fmtPct, shortAddr } from "@/lib/format";
 import { PerfBar, StatusBadge, ValidatorName } from "./ui";
@@ -12,12 +14,12 @@ export function ValidatorTable({
   network,
   rows,
   initialQuery = "",
-  historyAvailable,
+  generatedAt,
 }: {
   network: string;
   rows: ValidatorRow[];
   initialQuery?: string;
-  historyAvailable: boolean;
+  generatedAt: number;
 }) {
   const [q, setQ] = useState(initialQuery);
   const [filter, setFilter] = useState<Filter>("all");
@@ -27,12 +29,13 @@ export function ValidatorTable({
 
   const visible = useMemo(() => {
     const needle = q.trim().toLowerCase();
+    const numeric = /^#?\d+$/.test(needle) ? Number(needle.replace(/^#/, "")) : null;
     let list = ranked.filter((r) => {
       if (filter === "active" && !r.inConsensus) return false;
       if (filter !== "all" && filter !== "active" && r.status !== filter) return false;
       if (!needle) return true;
+      if (numeric !== null) return r.id === numeric;
       return (
-        String(r.id) === needle ||
         (r.name ?? "").toLowerCase().includes(needle) ||
         r.authAddress.toLowerCase().includes(needle)
       );
@@ -59,6 +62,8 @@ export function ValidatorTable({
     list = [...list].sort((a, b) => {
       const va = val(a);
       const vb = val(b);
+      if (va === -1 && vb !== -1) return 1;
+      if (vb === -1 && va !== -1) return -1;
       if (va < vb) return -dir;
       if (va > vb) return dir;
       return a.rank - b.rank;
@@ -66,15 +71,25 @@ export function ValidatorTable({
     return list;
   }, [ranked, q, filter, sort]);
 
+  function download() {
+    const blob = new Blob([validatorCsv(visible, network, generatedAt)], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `monad-${network}-validators-${generatedAt}.csv`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   function th(key: SortKey, label: string, cls = "") {
     const active = sort.key === key;
     return (
-      <th
-        className={`sortable ${cls}`}
-        onClick={() => setSort({ key, dir: active ? ((sort.dir * -1) as 1 | -1) : key === "rank" || key === "name" ? 1 : -1 })}
-      >
-        {label}
-        {active ? <span className="ml-1 text-accent-2">{sort.dir === 1 ? "▲" : "▼"}</span> : null}
+      <th className={`sortable ${cls}`} aria-sort={active ? sort.dir === 1 ? "ascending" : "descending" : undefined}>
+        <button className="w-full cursor-pointer text-inherit uppercase" style={{ textAlign: "inherit" }}
+          onClick={() => setSort({ key, dir: active ? ((sort.dir * -1) as 1 | -1) : key === "rank" || key === "name" ? 1 : -1 })}>
+          {label}
+          {active ? <span className="ml-1 text-accent-2" aria-hidden>{sort.dir === 1 ? "▲" : "▼"}</span> : null}
+        </button>
       </th>
     );
   }
@@ -92,9 +107,10 @@ export function ValidatorTable({
     <div className="card">
       <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3">
         <div className="flex flex-wrap gap-1 text-sm">
-          {filters.map((f) => (
+          {filters.filter((f) => rows[0]?.inNextSet != null || !["joining", "leaving"].includes(f.key)).map((f) => (
             <button
               key={f.key}
+              aria-pressed={filter === f.key}
               onClick={() => setFilter(f.key)}
               className={`rounded-md px-2.5 py-1 ${filter === f.key ? "bg-accent/20 text-accent-2" : "text-muted hover:bg-panel-2 hover:text-fg"}`}
             >
@@ -103,11 +119,17 @@ export function ValidatorTable({
           ))}
         </div>
         <input
+          type="search"
+          aria-label="Filter validators by name, ID or auth address"
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="Filter by name, id or auth address"
           className="ml-auto w-full sm:w-72 rounded-md border border-line bg-bg px-3 py-1.5 text-sm outline-none focus:border-accent"
         />
+        <button type="button" onClick={download} disabled={!visible.length}
+          className="cursor-pointer rounded-md border border-line px-3 py-1.5 text-sm text-accent-2 hover:bg-panel-2 disabled:opacity-50">
+          Export CSV ({visible.length})
+        </button>
       </div>
       <div className="table-wrap">
         <table className="data">
@@ -143,11 +165,13 @@ export function ValidatorTable({
                 <td className="num text-right">{fmtPct(r.commission, r.commission % 1 === 0 ? 0 : 1)}</td>
                 <td className="num text-right">
                   {r.blocks24h === null ? "–" : fmtNum(r.blocks24h)}
-                  {r.expected24h !== null && r.inConsensus ? <span className="text-muted"> / {fmtNum(r.expected24h)}</span> : null}
+                  {r.expected24h !== null ? <span className="text-muted"> / {fmtNum(r.expected24h)}</span> : null}
                 </td>
-                <td>{r.inConsensus ? <PerfBar ratio={r.performance} /> : <span className="text-muted">–</span>}</td>
+                <td><PerfBar ratio={r.performance} /></td>
                 <td className="font-mono text-xs text-muted" title={r.authAddress}>
-                  {shortAddr(r.authAddress)}
+                  <Link prefetch={false} className="hover:text-accent-2" href={`/${network}/delegator/${r.authAddress}`}>
+                    {shortAddr(r.authAddress)}
+                  </Link>
                 </td>
               </tr>
             ))}
@@ -161,11 +185,6 @@ export function ValidatorTable({
           </tbody>
         </table>
       </div>
-      {!historyAvailable ? (
-        <div className="border-t border-line px-4 py-2 text-xs text-muted">
-          Block-production history is not available yet; the collector publishes it every 10 minutes.
-        </div>
-      ) : null}
     </div>
   );
 }

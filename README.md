@@ -1,81 +1,71 @@
 # Monad Validators
 
-Validator and staking explorer for **Monad mainnet (chain 143)** and **testnet (chain 10143)**.
+[Explore mainnet](https://monad-validators.vercel.app/mainnet) (chain 143) · [Explore testnet](https://monad-validators.vercel.app/testnet) (chain 10143) · [JSON API](https://monad-validators.vercel.app/mainnet/api) · [RPC status](https://gabbe-x.github.io/monad-rpc-monitor/)
 
-Live: https://monad-validators.vercel.app
+The explorer combines live data from the [Monad staking precompile](https://docs.monad.xyz/reference/staking/api) at `0x…1000` with public validator metadata and a rolling record of block production. It uses public RPCs and stores history as JSON on the repository’s [data branch](https://github.com/Gabbe-x/monad-validators/tree/data).
 
-Everything on the site is read from the Monad **staking precompile** (`0x…1000`) through public RPC, with no indexer database. A small collector job records who proposed each block so the site can show real block-production performance per validator.
+## For operators
 
-## What it shows
+- **Validators** lists registered validators, current voting weight, commission and production. Search by exact ID (`97` or `#97`), name or auth address. Export the visible rows in their current sort order as CSV. Click an auth address to inspect its delegations.
+- **Validator details** shows on-chain keys, flags, stake, a seven-day hourly chart, epoch totals and a paginated sample of delegators. Use the pointer or arrow keys to inspect an hour. Gaps in the line indicate missing observations.
+- **Epochs** shows the next boundary estimate, candidates, and the most recent 30 observed epochs. Joining and leaving validators are shown once the next set has been determined.
+- **Delegator lookup** shows active and pending stake, rewards and withdrawal request IDs 0–255 for each validator returned by `getDelegations`. Fully exited validators may be absent from that list. The request’s activation epoch is `withdrawEpoch`. The [withdrawal delay](https://docs.monad.xyz/monad-arch/consensus/staking) is applied to obtain `claimableEpoch`.
+- **API** provides `/api/<network>/validators`, `/validator/<id>`, `/epoch`, `/delegator/<address>` and `/blocks` under the same network prefix. The blocks endpoint shows the latest 60 proposals. The explorer uses MON and percentages for display. Raw on-chain amounts are wei strings.
 
-**Validators** — the full active set (top 200 by stake) plus candidates, sortable by stake, share, commission and block production:
-- every registered validator (ids are walked from 1 until the id space ends), with status derived from the three on-chain sets: `active` (consensus + snapshot), `joining` (in snapshot only, enters next epoch), `leaving` (in consensus only), `candidate` (in the execution set but outside the top 200), `inactive` (registered but in no set: total stake below 10M MON or self-delegation below the 100k MON minimum);
-- consensus stake and network share, commission, auth address, registry name and logo from [monad-developers/validator-info](https://github.com/monad-developers/validator-info), VDP participation;
-- **blocks proposed in the last 24 h vs. blocks expected from stake share**. MonadBFT leader selection is stake-weighted, so a healthy validator sits near 100 %; a validator that is down or missing rounds falls below;
-- network totals: consensus stake, median commission, Nakamoto coefficient, block time, epoch progress.
+## How to read the data
 
-**Validator page** — on-chain record (stakes in the execution / snapshot / consensus views, commission, flags, secp and BLS keys), 7-day hourly production chart against the expected line, per-epoch history with stake and share, delegator list with stakes and unclaimed rewards.
+**Live state.** The app reads the epoch, sets and stakes at one pinned block. A warm server coalesces requests for 20 seconds for live proposals, 30 seconds for delegator views and 60 seconds for overviews, validators and epoch pages. Public JSON responses also carry a shared cache lifetime. Check `head.timestamp` for the chain observation time.
 
-**Epoch & set changes** — epoch progress and boundary ETA, validators joining and leaving the active set next epoch, candidates outside the set with the stake gap to entry, recent epochs with observed blocks and top proposer.
+**Active set.** At the boundary the contract saves the current consensus view in the snapshot and prepares the next one. During the delay the snapshot still determines rewards. The app follows [the contract’s this_epoch_view](https://github.com/category-labs/monad/blob/main/category/execution/monad/staking/staking_contract.hpp) for active stake and membership. Outside the delay, `inNextSet` is null. The raw snapshot then belongs to a previous epoch.
 
-**Delegator lookup** — every validator an address delegates to: active stake, stake pending activation (with the epoch it activates), unclaimed rewards, pending withdrawal requests and whether they are already withdrawable.
+**Production.** The collector reads [ValidatorRewarded](https://docs.monad.xyz/reference/staking/api#validatorrewarded) logs in ranges of up to 100 blocks. The [system sender](https://github.com/category-labs/monad/blob/main/category/execution/monad/system_sender.hpp) filter excludes external rewards. Each observation carries a block time, epoch and validator ID. Isolated holes are checked against `getProposerValId` and `getEpoch`. Newly observed epochs get their own active stake snapshots.
 
-**JSON API** — every page is backed by a cached, CORS-enabled endpoint (`/api/<network>/validators`, `/validator/<id>`, `/epoch`, `/delegator/<address>`, `/blocks`). See `/mainnet/api`.
+**Expected blocks.** For each epoch in a window, multiply the observed block count by the validator’s share of active stake. Add these expectations across epochs. When epoch weights or the breakdown of older observations are missing, the current share is used. Short samples are noisy. Missing blocks contribute to neither actual nor expected totals.
 
-## How it works
+**Coverage.** A scheduled [GitHub Actions workflow](https://github.com/Gabbe-x/monad-validators/actions/workflows/collect.yml) requests an update every ten minutes. Actual runs can be hours apart. The app checks published history every two minutes per warm server. It marks observations older than 30 minutes as delayed. The 24 bars show the current UTC hour and 23 preceding hours. A colored bar means at least one sample. Its height reflects the relative count. An empty hour has no measurements.
 
-```
-                     ┌──────────────────────────────┐
-  public RPC  ─────► │ Next.js app (Vercel)          │ ◄──── visitors / API clients
-  (eth_call to       │  viem + Multicall3            │
-   staking precompile│  unstable_cache 20–60 s       │
-   + Multicall3)     └──────────────┬───────────────┘
-                                    │ reads raw JSON
-                     ┌──────────────▼───────────────┐
-  public RPC  ─────► │ collector (GitHub Actions,    │
-  getProposerValId   │  every 10 min) → `data` branch│
-  per block          └──────────────────────────────┘
-```
+- `history.lastObservedAt` is the latest sampled block time in Unix seconds. `history.updatedAt` is the collector’s write time. Either may lag the live chain head.
+- `history.blocks24h` counts observed blocks. Validator counts are null when there are no observations in the window. Rolling totals use hourly buckets plus available five-minute buckets at the leading edge for 1h and 24h. They omit the oldest partial bucket. The 7d window uses hourly resolution.
+- Each published file contains seven days of hourly buckets, 25 hours of five-minute buckets, up to 30 epoch records, and [validator registry](https://github.com/monad-developers/validator-info) data checked every six hours. A registry outage preserves known names.
+- `scan.gaps` lists known unobserved block ranges, inclusive. `scan.blocksScanned` counts new blocks within the primary window. `scan.repairedBlocks` counts older observations added in the same run. A delayed or partial run leaves unprocessed heights eligible for repair.
 
-- **Live data**: validator sets are paginated from the precompile, then all validators are fetched with one Multicall3 `eth_call` per 100 ids. Results are cached server-side for 60 s (30 s for delegator pages), so traffic spikes cost a handful of RPC calls.
-- **History**: `collector/collect.ts` asks `getProposerValId()` at every block since the previous run (about 2,000 blocks per 10 minutes at 0.3 s block time), folds the answers into hourly buckets (7 days) and per-epoch records (30 epochs, including a consensus-stake snapshot of every validator), refreshes the validator registry every 6 hours, and force-pushes a single JSON file per network to the `data` branch. The app fetches that file with a 2-minute cache.
-- No API keys, no database, no paid services. Runs on the free tiers of Vercel and GitHub Actions.
+## Development
 
-## Running locally
+Use Node.js 22 and npm.
 
 ```bash
-npm install
-npm run dev              # http://localhost:3000
-
-# optional: build history locally and point the app at it
-npx tsx collector/collect.ts mainnet --in data --out data
-npx tsx collector/collect.ts testnet --in data --out data
-(cd data && python3 -m http.server 8971) &
-HISTORY_BASE_URL=http://127.0.0.1:8971 npm run dev
+npm ci
+npm test
+npm run lint
+npx tsc --noEmit
+npm run build
+npm run dev
 ```
 
-Environment variables (all optional):
+Open [localhost:3000](http://localhost:3000). Tests use local fixtures. To build your own history, run these commands from the repository root.
 
-| Variable | Purpose |
+```bash
+npx tsx collector/collect.ts mainnet --in data --out data --max-blocks 2000
+npx tsx collector/collect.ts testnet --in data --out data --max-blocks 2000
+python3 -m http.server 8971 --bind 127.0.0.1 --directory data
+```
+
+Start the app in a second terminal with `HISTORY_BASE_URL=http://127.0.0.1:8971 npm run dev`. Reusing the same input directory makes scans incremental. `--to BLOCK` pins a test run to a specific head. A head older than the stored one is rejected.
+
+`--max-blocks` sets the primary window (6,000 by default, 20,000 in the workflow). `--repair-blocks N` permits up to N extra observations of known gaps, newest first. Repair defaults to 0 locally and 150,000 in Actions. The collector limits concurrent requests and reserves time to publish a partial result within the workflow’s 11-minute step limit. The workflow retains the previous file if one network fails. Check the per-network log and observation timestamps after a run.
+
+## Deployment
+
+1. Import the repository in Vercel using the Next.js preset. The existing `vercel.json` excludes the data branch.
+2. Enable **Collect history** in GitHub Actions. It uses the repository’s built-in `GITHUB_TOKEN` to publish a single replacement commit on `data`. Use **Run workflow** to request a refresh.
+3. For a fork, set `GITHUB_DISPATCH_REPO` to the new repository or provide `HISTORY_BASE_URL`.
+
+| Optional variable | Purpose |
 | --- | --- |
-| `HISTORY_BASE_URL` | Base URL of the history JSON files. By default the app resolves the head commit of the `data` branch through the GitHub API and reads the files by commit SHA from raw.githubusercontent.com, which avoids the CDN serving a stale branch copy. |
-| `NEXT_PUBLIC_SITE_URL` | Canonical site URL for metadata. |
-| `GITHUB_DISPATCH_TOKEN` | Fine-grained GitHub token with *Actions: write* and *Contents: read* on this repository. When set, the app triggers the collector workflow itself whenever the published history is older than 12 minutes, and uses the token for the branch-head lookup (5,000 requests/hour instead of 60). Recommended: GitHub's own cron is best-effort and can fall hours behind. |
-| `GITHUB_DISPATCH_REPO` | Repository to dispatch (default `Gabbe-x/monad-validators`). |
-
-## Deploying
-
-1. Fork or push this repository to GitHub.
-2. Import it in Vercel (framework preset: Next.js, no settings needed). `vercel.json` disables deployments for the `data` branch; the collector copies it into that branch so Vercel sees it there. As a belt-and-braces measure you can also set the project's *Ignored Build Step* to `[ "$VERCEL_GIT_COMMIT_REF" != "data" ]`.
-3. Enable the **Collect history** workflow under Actions (scheduled every 10 minutes, no secrets beyond the default `GITHUB_TOKEN`). Because GitHub schedules are best-effort, also set `GITHUB_DISPATCH_TOKEN` in Vercel so that page views keep the history fresh; an uptime pinger hitting the site every 5 minutes makes this fully reliable.
-4. If the repository is not `Gabbe-x/monad-validators`, set `HISTORY_BASE_URL` in Vercel to `https://raw.githubusercontent.com/<owner>/<repo>/data`.
-
-## Data notes
-
-- Stake amounts are MON (18 decimals). Commission is stored on-chain as an 18-decimal fraction; the site shows percent.
-- "Expected blocks" = observed blocks in the window × validator's share of consensus stake. Only blocks the collector actually scanned are counted, so the first hours after deployment and any gap in collection reduce both numbers equally.
-- Epoch boundaries are detected by binary search on `getEpoch()` when the collector notices the epoch changed; the first recorded epoch is partial.
-- `flags` is shown raw; the docs do not define its bits. Non-zero values are labelled *flagged*.
+| `HISTORY_BASE_URL` | Base URL for the JSON files. By default the server resolves the commit SHA of the data branch and uses the branch URL as a fallback. |
+| `NEXT_PUBLIC_SITE_URL` | Canonical URL for site metadata. |
+| `GITHUB_DISPATCH_TOKEN` | Server-only, fine-grained token scoped to this repository with Actions write and Contents read. When configured, a visit can request a collector run after 12 minutes without an update. |
+| `GITHUB_DISPATCH_REPO` | History and dispatch repository. Defaults to `Gabbe-x/monad-validators`. |
 
 ## License
 

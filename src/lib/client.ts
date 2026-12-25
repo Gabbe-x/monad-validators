@@ -5,8 +5,8 @@ import { NETWORKS, type NetworkId } from "./chains";
 const clients = new Map<NetworkId, PublicClient>();
 
 /**
- * One viem client per network. RPC endpoints are tried in order; a failing endpoint
- * is ranked down automatically. JSON-RPC batching is deliberately off because several
+ * One viem client per network. Endpoints are tried in order, once per request.
+ * JSON-RPC batching is deliberately off because several
  * public gateways reject batches; multicall batching (one eth_call) is on.
  */
 export function getClient(network: NetworkId): PublicClient {
@@ -17,7 +17,7 @@ export function getClient(network: NetworkId): PublicClient {
   c = createPublicClient({
     chain,
     transport: fallback(
-      net.rpcs.map((url) => http(url, { timeout: 12_000, retryCount: 1, retryDelay: 200 })),
+      net.rpcs.map((url) => http(url, { timeout: 5_000, retryCount: 0 })),
       { rank: false, retryCount: 0 },
     ),
     batch: { multicall: { batchSize: 8_192, wait: 8 } },

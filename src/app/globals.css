@@ -47,6 +47,7 @@ body {
 }
 
 .card {
+  min-width: 0;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -71,6 +72,13 @@ table.data th {
   padding: 10px 12px;
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
+}
+table.data th.text-right {
+  text-align: right;
+}
+:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 3px;
 }
 table.data td {
   padding: 10px 12px;

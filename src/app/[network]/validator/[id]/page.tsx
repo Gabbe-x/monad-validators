@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { HistoryCoverage, HourlyChart } from "@/components/History";
 import { Header } from "@/components/Header";
-import { Empty, PerfBar, Sparkline, Stat, StatusBadge, ValidatorName } from "@/components/ui";
+import { Empty, PerfBar, Stat, StatusBadge, ValidatorName } from "@/components/ui";
 import { isNetworkId, NETWORKS } from "@/lib/chains";
-import { fmtCompact, fmtDate, fmtNum, fmtPct, shortAddr, shortHex } from "@/lib/format";
+import { fmtCompact, fmtDate, fmtNum, fmtPct, isValidatorId, safeWebLink, shortAddr, shortHex } from "@/lib/format";
 import { getValidatorDetail } from "@/lib/model";
 
 export const revalidate = 60;
@@ -13,18 +14,20 @@ type Props = { params: Promise<{ network: string; id: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { network, id } = await params;
-  if (!isNetworkId(network) || !/^\d+$/.test(id)) return { title: "Validator" };
+  if (!isNetworkId(network) || !isValidatorId(id)) return { title: "Validator" };
   const d = await getValidatorDetail(network, Number(id));
   return { title: d ? `${d.row.name ?? `Validator #${id}`} (${NETWORKS[network].name})` : "Validator not found" };
 }
 
 export default async function ValidatorPage({ params }: Props) {
   const { network, id } = await params;
-  if (!isNetworkId(network) || !/^\d+$/.test(id)) notFound();
+  if (!isNetworkId(network) || !isValidatorId(id)) notFound();
   const d = await getValidatorDetail(network, Number(id));
   if (!d) notFound();
   const { row, onchain, registry } = d;
   const net = NETWORKS[network];
+  const website = safeWebLink(registry?.website);
+  const x = safeWebLink(registry?.x);
 
   return (
     <>
@@ -44,38 +47,31 @@ export default async function ValidatorPage({ params }: Props) {
         </div>
         {registry?.description ? <p className="mt-2 max-w-3xl text-sm text-muted">{registry.description}</p> : null}
         <div className="mt-2 flex flex-wrap gap-4 text-sm">
-          {registry?.website ? <a className="text-accent-2 hover:underline" href={registry.website} target="_blank" rel="noopener">Website</a> : null}
-          {registry?.x ? <a className="text-accent-2 hover:underline" href={registry.x} target="_blank" rel="noopener">X</a> : null}
-          <a className="text-accent-2 hover:underline" href={net.explorer.address(row.authAddress)} target="_blank" rel="noopener">Auth address on {net.explorer.name}</a>
+          {website ? <a className="text-accent-2 hover:underline" href={website} target="_blank" rel="noopener noreferrer">Website</a> : null}
+          {x ? <a className="text-accent-2 hover:underline" href={x} target="_blank" rel="noopener noreferrer">X</a> : null}
+          <a className="text-accent-2 hover:underline" href={net.explorer.address(row.authAddress)} target="_blank" rel="noopener noreferrer">Auth address on {net.explorer.name}</a>
         </div>
 
         <div className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
           <Stat label="Consensus stake" value={`${fmtCompact(row.consensusStake)} MON`} sub={row.inConsensus ? `${fmtPct(row.stakeShare)} of network` : "not in consensus set"} />
-          <Stat label="Current stake" value={`${fmtCompact(row.stake)} MON`} sub={`snapshot ${fmtCompact(row.snapshotStake)} MON`} />
+          <Stat label="Current stake" value={`${fmtCompact(row.stake)} MON`} sub={row.nextStake === null ? "execution view" : `next epoch ${fmtCompact(row.nextStake)} MON`} />
           <Stat label="Commission" value={fmtPct(row.commission, 1)} sub={`unclaimed ${fmtCompact(Number(onchain.unclaimedRewards) / 1e18)} MON`} />
           {d.windows.map((w) => (
             <Stat
               key={w.label}
               label={`Blocks ${w.label}`}
-              value={w.ratio === null && w.blocks === 0 ? "–" : fmtNum(w.blocks)}
-              sub={w.expected > 0 ? <span className="inline-flex items-center gap-2">expected {fmtNum(w.expected)} <PerfBar ratio={w.ratio} /></span> : "no history yet"}
+              value={w.observed ? fmtNum(w.blocks) : "–"}
+              sub={w.expected > 0 ? <span className="flex flex-col items-start gap-1">expected {fmtNum(w.expected)} <PerfBar ratio={w.ratio} /></span> : w.observed ? "no active stake" : "no samples"}
             />
           ))}
         </div>
 
+        <HistoryCoverage history={d.history} now={d.generatedAt} />
         <div className="mt-6 grid gap-4 lg:grid-cols-3">
           <section className="card p-4 lg:col-span-2">
-            <h2 className="text-sm font-medium text-muted">Blocks proposed per hour, last 7 days (dashed: expected from stake share)</h2>
+            <h2 className="text-sm font-medium text-muted">Blocks per hour · 7 days · dashed line shows expected blocks</h2>
             {d.hourly.length > 1 ? (
-              <>
-                <div className="mt-3">
-                  <Sparkline points={d.hourly.map((h) => h.mine)} expected={d.hourly.map((h) => h.expected)} height={120} />
-                </div>
-                <div className="mt-1 flex justify-between text-xs text-muted">
-                  <span>{fmtDate(d.hourly[0].t)}</span>
-                  <span>{fmtDate(d.hourly[d.hourly.length - 1].t)}</span>
-                </div>
-              </>
+              <HourlyChart points={d.hourly.map((h) => ({ t: h.t, value: h.mine, expected: h.expected }))} label="proposed" />
             ) : (
               <Empty>No history yet.</Empty>
             )}

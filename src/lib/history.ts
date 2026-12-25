@@ -1,62 +1,8 @@
-/**
- * Historical data produced by the collector (collector/collect.ts) and published
- * on the `data` branch of this repository. The app only reads it.
- */
-import { unstable_cache } from "next/cache";
+import { cacheFor } from "./cache";
 import type { NetworkId } from "./chains";
+import { isHistoryFile, type HistoryFile } from "./history-data";
 
-export interface RegistryEntry {
-  id: number;
-  name: string;
-  secp: string;
-  bls?: string;
-  website?: string;
-  description?: string;
-  logo?: string;
-  x?: string;
-  registration_date?: string;
-  decommissioned?: boolean;
-  vdp?: boolean;
-}
-
-export interface HourBucket {
-  /** Unix seconds, start of the hour. */
-  t: number;
-  /** Blocks observed in the hour. */
-  blocks: number;
-  /** Validator id -> blocks proposed. */
-  p: Record<string, number>;
-}
-
-export interface EpochRecord {
-  epoch: number;
-  firstBlock: number;
-  lastBlock: number;
-  /** Unix seconds of the first block seen in this epoch. */
-  startedAt: number;
-  blocks: number;
-  p: Record<string, number>;
-  /** Validator id -> consensus stake (wei, decimal string) captured at the first scan inside the epoch. */
-  stake: Record<string, string>;
-  /** Consensus validator set at the first scan inside the epoch. */
-  valset: number[];
-}
-
-export interface HistoryFile {
-  schema: 1;
-  /** 2 = every block attributed to its real epoch (switches located by binary search). */
-  epochAttribution?: number;
-  network: NetworkId;
-  updatedAt: number;
-  head: number;
-  headTimestamp: number;
-  epoch: number;
-  inEpochDelayPeriod: boolean;
-  scan: { fromBlock: number; toBlock: number; blocksScanned: number; gaps: [number, number][] };
-  hours: HourBucket[];
-  epochs: EpochRecord[];
-  registry: { updatedAt: number; byId: Record<string, RegistryEntry> };
-}
+export type { EpochRecord, HistoryFile, HourBucket, RegistryEntry } from "./history-data";
 
 const STALE_AFTER_S = 12 * 60;
 let lastDispatch = 0;
@@ -116,37 +62,34 @@ async function resolveDataUrl(network: NetworkId): Promise<string> {
       /* fall through to the branch URL */
     }
   }
-  const rev = refMemo?.sha ?? DATA_BRANCH;
+  const rev = refMemo && now - refMemo.at <= 120_000 ? refMemo.sha : DATA_BRANCH;
   return `https://raw.githubusercontent.com/${DATA_REPO}/${rev}/${network}.json`;
 }
 
+const lastGood = new Map<NetworkId, HistoryFile>();
+
 async function fetchHistory(network: NetworkId): Promise<HistoryFile | null> {
-  try {
-    const res = await fetch(await resolveDataUrl(network), { cache: "no-store" });
-    if (!res.ok) {
-      maybeDispatchCollector(null);
-      return null;
+  const primary = await resolveDataUrl(network);
+  const urls = new Set([primary]);
+  if (!process.env.HISTORY_BASE_URL) {
+    urls.add(`https://raw.githubusercontent.com/${DATA_REPO}/${DATA_BRANCH}/${network}.json`);
+  }
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(6000) });
+      if (!res.ok) continue;
+      const data: unknown = await res.json();
+      if (!isHistoryFile(data, network)) continue;
+      const prev = lastGood.get(network);
+      if (!prev || data.updatedAt >= prev.updatedAt) lastGood.set(network, data);
+      break;
+    } catch {
+      // The immutable URL may be briefly unavailable after the data branch changes.
     }
-    const data = (await res.json()) as HistoryFile;
-    if (data.schema !== 1) return null;
-    maybeDispatchCollector(data.updatedAt);
-    return data;
-  } catch {
-    maybeDispatchCollector(null);
-    return null;
   }
+  const data = lastGood.get(network) ?? null;
+  maybeDispatchCollector(data?.updatedAt ?? null);
+  return data;
 }
 
-export const getHistory = unstable_cache(fetchHistory, ["history-v1"], { revalidate: 120 });
-
-/** Sum of blocks proposed per validator over the buckets that start after `sinceTs`. */
-export function proposerTotals(hours: HourBucket[], sinceTs: number): { total: number; byId: Map<number, number> } {
-  const byId = new Map<number, number>();
-  let total = 0;
-  for (const h of hours) {
-    if (h.t + 3600 <= sinceTs) continue;
-    total += h.blocks;
-    for (const [id, n] of Object.entries(h.p)) byId.set(Number(id), (byId.get(Number(id)) ?? 0) + n);
-  }
-  return { total, byId };
-}
+export const getHistory = cacheFor(fetchHistory, 120);

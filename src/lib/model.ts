@@ -2,19 +2,21 @@
  * Assembles the view models used by pages and the JSON API. All functions are
  * cached for a short time so a burst of visitors costs a handful of RPC calls.
  */
-import { unstable_cache } from "next/cache";
+import { cacheFor } from "./cache";
+import { getClient } from "./client";
+import { activeSet, activeStake, epochBoundary, membership, withdrawalState, type ValidatorStatus } from "./epoch";
+import { epochWeights, productionSummary, proposerTotals, windowBuckets } from "./production";
+import { getRewards } from "./rewards";
 import type { Address } from "viem";
-import { NETWORKS, PROTOCOL, type NetworkId } from "./chains";
+import { NETWORKS, type NetworkId } from "./chains";
 import { commissionPct, toMon } from "./format";
-import { getHistory, proposerTotals, type HourBucket, type RegistryEntry } from "./history";
+import { getHistory, type RegistryEntry } from "./history";
 import {
   getDelegations,
   getDelegatorPositions,
   getDelegatorsOf,
   getDelegatorStakes,
   getEpoch,
-  getProposers,
-  getRecentBlocks,
   getAllValidators,
   getValidator,
   getValidatorSets,
@@ -23,7 +25,7 @@ import {
   type ValidatorOnChain,
 } from "./staking";
 
-export type ValidatorStatus = "active" | "joining" | "leaving" | "candidate" | "inactive";
+export type { ValidatorStatus } from "./epoch";
 
 export interface ValidatorRow {
   id: number;
@@ -31,7 +33,11 @@ export interface ValidatorRow {
   logo: string | null;
   authAddress: Address;
   status: ValidatorStatus;
+  /** Active in this epoch, including the boundary delay. */
   inConsensus: boolean;
+  /** Next membership is known only after a boundary. */
+  inNextSet: boolean | null;
+  nextStake: number | null;
   inSnapshot: boolean;
   inExecution: boolean;
   /** MON */
@@ -69,61 +75,56 @@ export interface Overview {
     medianCommission: number;
     nakamoto: number;
   };
-  history: { available: boolean; updatedAt: number | null; coveredHours: number; blocks24h: number } ;
+  history: ReturnType<typeof productionSummary>;
   validators: ValidatorRow[];
 }
 
-function status(inC: boolean, inS: boolean, inE: boolean): ValidatorStatus {
-  if (inC && inS) return "active";
-  if (inC && !inS) return "leaving";
-  if (!inC && inS) return "joining";
-  if (inE) return "candidate";
-  return "inactive";
-}
-
-async function buildOverview(network: NetworkId): Promise<Overview> {
-  const [epoch, sets, history, recent] = await Promise.all([
-    getEpoch(network),
-    getValidatorSets(network),
-    getHistory(network),
-    getRecentBlocks(network, 30),
+async function buildOverview(network: NetworkId) {
+  const [epoch, history] = await Promise.all([getEpoch(network), getHistory(network)]);
+  const at = BigInt(epoch.block);
+  const [sets, earlier] = await Promise.all([
+    getValidatorSets(network, at),
+    getClient(network).getBlock({ blockNumber: BigInt(Math.max(0, epoch.block - 100)) }),
   ]);
   const maxSetId = Math.max(0, ...sets.consensus, ...sets.snapshot, ...sets.execution);
-  const validators = await getAllValidators(network, maxSetId);
-  const cSet = new Set(sets.consensus);
-  const sSet = new Set(sets.snapshot);
-  const eSet = new Set(sets.execution);
-
-  const consensusTotalWei = validators.filter((v) => cSet.has(v.id)).reduce((a, v) => a + BigInt(v.consensusStake), 0n);
+  const validators = await getAllValidators(network, maxSetId, at);
+  const delay = epoch.inEpochDelayPeriod;
+  const roles = membership(sets, delay);
+  const activeValidators = validators.filter((v) => roles(v.id).inConsensus);
+  if (!activeValidators.length || activeValidators.length !== activeSet(sets, delay).length) {
+    throw new Error("Incomplete active validator set");
+  }
+  const consensusTotalWei = activeValidators.reduce((a, v) => a + BigInt(activeStake(v, delay)), 0n);
   const consensusTotal = toMon(consensusTotalWei);
-  const executionTotal = toMon(validators.filter((v) => eSet.has(v.id)).reduce((a, v) => a + BigInt(v.stake), 0n));
+  const executionTotal = toMon(validators.filter((v) => roles(v.id).inExecution).reduce((a, v) => a + BigInt(v.stake), 0n));
 
-  const now = Date.now() / 1000;
-  const totals24 = history ? proposerTotals(history.hours, now - 86_400) : null;
-  const totals1 = history ? proposerTotals(history.hours, now - 3_600) : null;
+  const now = Math.floor(Date.now() / 1000);
+  const weights = epochWeights(history?.epochs ?? []);
+  const totals24 = proposerTotals(windowBuckets(history, now, 86_400), weights);
+  const totals1 = proposerTotals(windowBuckets(history, now, 3_600), weights);
   const registry = history?.registry.byId ?? {};
 
   const rows: ValidatorRow[] = validators.map((v) => {
-    const inC = cSet.has(v.id);
-    const share = inC && consensusTotal > 0 ? (toMon(v.consensusStake) / consensusTotal) * 100 : 0;
+    const role = roles(v.id);
+    const stake = toMon(activeStake(v, delay));
+    const share = role.inConsensus && consensusTotal > 0 ? (stake / consensusTotal) * 100 : 0;
     const reg: RegistryEntry | undefined = registry[String(v.id)];
-    const b24 = totals24 ? (totals24.byId.get(v.id) ?? 0) : null;
-    const b1 = totals1 ? (totals1.byId.get(v.id) ?? 0) : null;
-    const exp24 = totals24 && inC ? (totals24.total * share) / 100 : null;
+    const b24 = totals24.total ? (totals24.byId.get(v.id) ?? 0) : null;
+    const b1 = totals1.total ? (totals1.byId.get(v.id) ?? 0) : null;
+    const exp24 = totals24.expected(v.id, share / 100) || null;
+    const activeCommission = delay ? v.snapshotCommission : v.consensusCommission;
     return {
       id: v.id,
       name: reg?.name ?? null,
       logo: reg?.logo ?? null,
       authAddress: v.authAddress,
-      status: status(inC, sSet.has(v.id), eSet.has(v.id)),
-      inConsensus: inC,
-      inSnapshot: sSet.has(v.id),
-      inExecution: eSet.has(v.id),
+      ...role,
+      nextStake: delay ? toMon(v.consensusStake) : null,
       stake: toMon(v.stake),
-      consensusStake: toMon(v.consensusStake),
+      consensusStake: stake,
       snapshotStake: toMon(v.snapshotStake),
       stakeShare: share,
-      commission: commissionPct(v.commission),
+      commission: commissionPct(role.inConsensus ? activeCommission : v.commission),
       flags: v.flags,
       blocks24h: b24,
       expected24h: exp24,
@@ -137,7 +138,8 @@ async function buildOverview(network: NetworkId): Promise<Overview> {
 
   const active = rows.filter((r) => r.inConsensus);
   const commissions = active.map((r) => r.commission).sort((a, b) => a - b);
-  const median = commissions.length ? commissions[Math.floor(commissions.length / 2)] : 0;
+  const mid = Math.floor(commissions.length / 2);
+  const median = commissions.length % 2 ? commissions[mid] : (commissions[mid - 1] + commissions[mid]) / 2;
   let acc = 0;
   let nakamoto = 0;
   for (const r of active) {
@@ -146,27 +148,13 @@ async function buildOverview(network: NetworkId): Promise<Overview> {
     if (acc > 100 / 3) break;
   }
 
-  const sorted = [...recent].sort((a, b) => a.number - b.number);
-  const blockTime =
-    sorted.length > 1 ? (sorted[sorted.length - 1].timestamp - sorted[0].timestamp) / (sorted[sorted.length - 1].number - sorted[0].number) : 0;
-
-  // Boundary blocks sit at multiples of the epoch length (verified on both networks):
-  // epoch E is delimited by blocks (E-1)*L and E*L; consensus switches ~5,000 rounds after a boundary.
-  const L = PROTOCOL.epochLengthBlocks;
-  const epochStart = (epoch.epoch - 1) * L;
-  const boundary = epoch.inEpochDelayPeriod ? (epoch.epoch + 1) * L : epoch.epoch * L;
-  const coveredHours = history ? history.hours.filter((h) => h.blocks > 0 && h.t + 3600 > now - 86_400).length : 0;
-
-  return {
+  const count = epoch.block - Number(earlier.number);
+  const blockTime = count > 0 ? (epoch.timestamp - Number(earlier.timestamp)) / count : 0;
+  const overview: Overview = {
     network,
     chainId: NETWORKS[network].chainId,
     generatedAt: Math.floor(now),
-    epoch: {
-      ...epoch,
-      blocksIntoEpoch: Math.max(0, epoch.block - epochStart),
-      blocksToBoundary: Math.max(0, boundary - epoch.block),
-      boundaryBlock: boundary,
-    },
+    epoch: { ...epoch, ...epochBoundary(epoch) },
     head: { number: epoch.block, timestamp: epoch.timestamp, blockTimeSec: blockTime },
     totals: {
       validators: rows.length,
@@ -179,18 +167,17 @@ async function buildOverview(network: NetworkId): Promise<Overview> {
       medianCommission: median,
       nakamoto,
     },
-    history: {
-      available: !!history,
-      updatedAt: history?.updatedAt ?? null,
-      coveredHours,
-      blocks24h: totals24?.total ?? 0,
-    },
+    history: productionSummary(history, now, totals24.total),
     validators: rows,
   };
+  return { overview, history };
 }
 
-
-export const getOverview = unstable_cache(buildOverview, ["overview-v1"], { revalidate: 60 });
+// Share exactly the history revision used for the overview with drill-downs.
+const getState = cacheFor(buildOverview, 60);
+export async function getOverview(network: NetworkId): Promise<Overview> {
+  return (await getState(network)).overview;
+}
 
 // ---------------------------------------------------------------- validator page
 
@@ -202,10 +189,11 @@ export interface ValidatorDetail {
   registry: RegistryEntry | null;
   rank: number | null;
   totals: Overview["totals"];
+  history: Overview["history"];
   epoch: Overview["epoch"];
   /** Hourly proposer counts for the last 7 days (oldest first). */
   hourly: { t: number; blocks: number; mine: number; expected: number }[];
-  windows: { label: string; blocks: number; expected: number; ratio: number | null }[];
+  windows: { label: string; blocks: number; observed: number; expected: number; ratio: number | null }[];
   epochHistory: { epoch: number; startedAt: number; blocks: number; mine: number; stake: number; share: number; valsetSize: number }[];
   delegators: { address: Address; stake: number; unclaimedRewards: number }[];
   delegatorsComplete: boolean;
@@ -213,7 +201,8 @@ export interface ValidatorDetail {
 }
 
 async function buildValidatorDetail(network: NetworkId, id: number): Promise<ValidatorDetail | null> {
-  const [overview, onchain, history] = await Promise.all([getOverview(network), getValidator(network, id), getHistory(network)]);
+  const { overview, history } = await getState(network);
+  const onchain = await getValidator(network, id, BigInt(overview.head.number));
   if (!onchain) return null;
   const idx = overview.validators.findIndex((r) => r.id === id);
   let row = idx >= 0 ? overview.validators[idx] : null;
@@ -226,6 +215,8 @@ async function buildValidatorDetail(network: NetworkId, id: number): Promise<Val
       authAddress: onchain.authAddress,
       status: "inactive",
       inConsensus: false,
+      inNextSet: overview.epoch.inEpochDelayPeriod ? false : null,
+      nextStake: overview.epoch.inEpochDelayPeriod ? 0 : null,
       inSnapshot: false,
       inExecution: false,
       stake: toMon(onchain.stake),
@@ -243,20 +234,24 @@ async function buildValidatorDetail(network: NetworkId, id: number): Promise<Val
     };
   }
   const share = row.stakeShare / 100;
-  const hours: HourBucket[] = history?.hours ?? [];
-  const now = Date.now() / 1000;
-  const hourly = hours
+  const now = overview.generatedAt;
+  const weights = epochWeights(history?.epochs ?? []);
+  const hourly = (history?.hours ?? [])
     .filter((h) => h.t + 3600 > now - 7 * 86_400)
-    .map((h) => ({ t: h.t, blocks: h.blocks, mine: h.p[String(id)] ?? 0, expected: h.blocks * share }));
+    .map((h) => ({
+      t: h.t, blocks: h.blocks, mine: h.p[String(id)] ?? 0,
+      expected: proposerTotals([h], weights).expected(id, share),
+    }));
+
   const windows = [
     ["1h", 3_600],
     ["24h", 86_400],
     ["7d", 7 * 86_400],
   ].map(([label, secs]) => {
-    const t = proposerTotals(hours, now - Number(secs));
-    const mine = t.byId.get(id) ?? 0;
-    const expected = t.total * share;
-    return { label: String(label), blocks: mine, expected, ratio: expected > 0 ? mine / expected : null };
+    const totals = proposerTotals(windowBuckets(history, now, Number(secs)), weights);
+    const mine = totals.byId.get(id) ?? 0;
+    const expected = totals.expected(id, share);
+    return { label: String(label), blocks: mine, observed: totals.total, expected, ratio: expected > 0 ? mine / expected : null };
   });
   const epochHistory = (history?.epochs ?? [])
     .slice()
@@ -276,8 +271,9 @@ async function buildValidatorDetail(network: NetworkId, id: number): Promise<Val
       };
     });
 
-  const { delegators, complete } = await getDelegatorsOf(network, id, 3);
-  const stakes = await getDelegatorStakes(network, id, delegators);
+  const at = BigInt(overview.head.number);
+  const { delegators, complete } = await getDelegatorsOf(network, id, 3, at);
+  const stakes = await getDelegatorStakes(network, id, delegators, at);
   const delegatorRows = stakes
     .map((s) => ({ address: s.address, stake: toMon(s.stake), unclaimedRewards: toMon(s.unclaimedRewards) }))
     .sort((a, b) => b.stake - a.stake);
@@ -290,6 +286,7 @@ async function buildValidatorDetail(network: NetworkId, id: number): Promise<Val
     registry: history?.registry.byId[String(id)] ?? null,
     rank: idx >= 0 ? idx + 1 : null,
     totals: overview.totals,
+    history: overview.history,
     epoch: overview.epoch,
     hourly,
     windows,
@@ -300,7 +297,7 @@ async function buildValidatorDetail(network: NetworkId, id: number): Promise<Val
   };
 }
 
-export const getValidatorDetail = unstable_cache(buildValidatorDetail, ["validator-v1"], { revalidate: 60 });
+export const getValidatorDetail = cacheFor(buildValidatorDetail, 60);
 
 // ---------------------------------------------------------------- epoch page
 
@@ -309,6 +306,8 @@ export interface EpochView {
   generatedAt: number;
   epoch: Overview["epoch"];
   head: Overview["head"];
+  history: Overview["history"];
+  nextCount: number | null;
   joining: ValidatorRow[];
   leaving: ValidatorRow[];
   waiting: ValidatorRow[];
@@ -320,7 +319,7 @@ export interface EpochView {
 }
 
 async function buildEpochView(network: NetworkId): Promise<EpochView> {
-  const [overview, history] = await Promise.all([getOverview(network), getHistory(network)]);
+  const { overview, history } = await getState(network);
   const rows = overview.validators;
   const names = new Map(rows.map((r) => [r.id, r.name]));
   const active = rows.filter((r) => r.inConsensus);
@@ -345,6 +344,8 @@ async function buildEpochView(network: NetworkId): Promise<EpochView> {
     generatedAt: overview.generatedAt,
     epoch: overview.epoch,
     head: overview.head,
+    history: overview.history,
+    nextCount: overview.epoch.inEpochDelayPeriod ? rows.filter((r) => r.inNextSet).length : null,
     joining: rows.filter((r) => r.status === "joining"),
     leaving: rows.filter((r) => r.status === "leaving"),
     waiting: rows.filter((r) => r.status === "candidate").sort((a, b) => b.stake - a.stake),
@@ -356,7 +357,7 @@ async function buildEpochView(network: NetworkId): Promise<EpochView> {
   };
 }
 
-export const getEpochView = unstable_cache(buildEpochView, ["epoch-v1"], { revalidate: 60 });
+export const getEpochView = cacheFor(buildEpochView, 60);
 
 // ---------------------------------------------------------------- delegator page
 
@@ -378,15 +379,17 @@ export interface DelegatorView {
     nextPendingStake: number;
     nextPendingEpoch: number | null;
   }[];
-  withdrawals: { valId: number; name: string | null; withdrawId: number; amount: number; withdrawEpoch: number; claimable: boolean }[];
+  withdrawals: { valId: number; name: string | null; withdrawId: number; amount: number; withdrawEpoch: number; claimableEpoch: number; claimable: boolean }[];
   totals: { stake: number; unclaimedRewards: number; pendingStake: number; withdrawing: number };
 }
 
 async function buildDelegatorView(network: NetworkId, address: Address): Promise<DelegatorView> {
-  const [overview, valIds] = await Promise.all([getOverview(network), getDelegations(network, address)]);
+  const overview = await getOverview(network);
+  const at = BigInt(overview.head.number);
+  const valIds = await getDelegations(network, address, at);
   const [positions, withdrawals] = await Promise.all([
-    getDelegatorPositions(network, address, valIds),
-    getWithdrawals(network, address, valIds),
+    getDelegatorPositions(network, address, valIds, at),
+    getWithdrawals(network, address, valIds, at),
   ]);
   const byId = new Map(overview.validators.map((r) => [r.id, r]));
   const rows = positions.map((p) => {
@@ -411,7 +414,7 @@ async function buildDelegatorView(network: NetworkId, address: Address): Promise
     withdrawId: x.withdrawId,
     amount: toMon(x.amount),
     withdrawEpoch: x.withdrawEpoch,
-    claimable: overview.epoch.epoch >= x.withdrawEpoch,
+    ...withdrawalState(x.withdrawEpoch, overview.epoch.epoch),
   }));
   return {
     network,
@@ -429,7 +432,7 @@ async function buildDelegatorView(network: NetworkId, address: Address): Promise
   };
 }
 
-export const getDelegatorView = unstable_cache(buildDelegatorView, ["delegator-v1"], { revalidate: 30 });
+export const getDelegatorView = cacheFor(buildDelegatorView, 30);
 
 // ---------------------------------------------------------------- live proposers (last N blocks)
 
@@ -440,17 +443,17 @@ export interface LiveProposers {
 }
 
 async function buildLiveProposers(network: NetworkId): Promise<LiveProposers> {
-  const overview = await getOverview(network);
-  const to = overview.head.number;
-  const from = to - 59;
-  const map = await getProposers(network, from, to, 12);
-  const names = new Map(overview.validators.map((r) => [r.id, r.name]));
+  const [head, history] = await Promise.all([getClient(network).getBlockNumber({ cacheTime: 0 }), getHistory(network)]);
+  const to = Number(head);
+  const from = Math.max(1, to - 59);
+  const rewards = await getRewards(network, from, to);
+  const names = history?.registry.byId ?? {};
   const blocks = [];
   for (let b = to; b >= from; b--) {
-    const p = map.get(b);
-    if (p !== undefined) blocks.push({ number: b, proposer: p, name: names.get(p) ?? null });
+    const p = rewards.get(b)?.proposer;
+    if (p !== undefined) blocks.push({ number: b, proposer: p, name: names[p]?.name ?? null });
   }
   return { from, to, blocks };
 }
 
-export const getLiveProposers = unstable_cache(buildLiveProposers, ["live-v1"], { revalidate: 20 });
+export const getLiveProposers = cacheFor(buildLiveProposers, 20);

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
+import { HistoryCoverage } from "@/components/History";
 import { Header } from "@/components/Header";
 import { ValidatorTable } from "@/components/ValidatorTable";
 import { Stat } from "@/components/ui";
@@ -10,7 +10,7 @@ import { getOverview } from "@/lib/model";
 
 export const revalidate = 60;
 
-type Props = { params: Promise<{ network: string }>; searchParams: Promise<{ q?: string }> };
+type Props = { params: Promise<{ network: string }>; searchParams: Promise<{ q?: string | string[] }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { network } = await params;
@@ -20,6 +20,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function NetworkPage({ params, searchParams }: Props) {
   const { network } = await params;
   const { q } = await searchParams;
+  const query = Array.isArray(q) ? q[0] ?? "" : q ?? "";
   if (!isNetworkId(network)) notFound();
   const o = await getOverview(network);
   const blocksLeft = o.epoch.blocksToBoundary;
@@ -33,7 +34,7 @@ export default async function NetworkPage({ params, searchParams }: Props) {
           <div>
             <h1 className="text-2xl font-semibold">{NETWORKS[network].name} validators</h1>
             <p className="mt-1 text-sm text-muted">
-              Chain {o.chainId} · block <span className="num">{fmtNum(o.head.number)}</span> {timeAgo(o.head.timestamp, o.generatedAt)} · data refreshed{" "}
+              Chain {o.chainId} · block <span className="num">{fmtNum(o.head.number)}</span> {timeAgo(o.head.timestamp, o.generatedAt)} · overview refreshed{" "}
               {timeAgo(o.generatedAt)}
             </p>
           </div>
@@ -45,17 +46,16 @@ export default async function NetworkPage({ params, searchParams }: Props) {
           <Stat label="Consensus stake" value={`${fmtCompact(o.totals.consensusStakeMon)} MON`} sub={`${fmtCompact(o.totals.executionStakeMon)} MON incl. candidates`} />
           <Stat label="Median commission" value={fmtPct(o.totals.medianCommission, 1)} sub={`avg ${fmtPct(o.totals.avgCommission, 1)}`} />
           <Stat label="Nakamoto coefficient" value={o.totals.nakamoto} sub="validators to reach 1/3 of stake" />
-          <Stat label="Block time" value={`${o.head.blockTimeSec.toFixed(2)} s`} sub={o.history.available ? `${fmtNum(o.history.blocks24h)} blocks tracked in 24h` : "history not published yet"} />
+          <Stat label="Block time" value={`${o.head.blockTimeSec.toFixed(2)} s`} sub="average over 100 blocks" />
         </div>
 
-        <div className="mt-6">
-          <Suspense>
-            <ValidatorTable network={network} rows={o.validators} initialQuery={q ?? ""} historyAvailable={o.history.available} />
-          </Suspense>
+        <HistoryCoverage history={o.history} now={o.generatedAt} />
+        <div className="mt-4">
+          <ValidatorTable key={network + query} network={network} rows={o.validators} initialQuery={query} generatedAt={o.generatedAt} />
         </div>
         <p className="mt-3 text-xs text-muted">
-          Stake shown for active validators is the consensus stake (weight used in the current epoch). “Blocks 24h” compares blocks actually proposed
-          with the number expected from the validator’s stake share; leader selection in MonadBFT is stake-weighted, so a healthy validator sits near 100%.
+          Stake is the current voting weight for active validators. Expected blocks use the stake share for each observed epoch.
+          Older records without an epoch breakdown use today’s share. Missing samples are excluded from both counts.
         </p>
       </main>
     </>

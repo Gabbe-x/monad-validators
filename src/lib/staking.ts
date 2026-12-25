@@ -90,10 +90,11 @@ async function readSet(network: NetworkId, fn: SetFn, blockNumber?: bigint): Pro
       blockNumber,
     });
     ids.push(...valIds.map(Number));
-    if (isDone || valIds.length === 0 || nextIndex <= start) break;
+    if (isDone) return ids;
+    if (valIds.length === 0 || nextIndex <= start) break;
     start = nextIndex;
   }
-  return ids;
+  throw new Error("Incomplete " + fn + " pagination");
 }
 
 export async function getValidatorSets(network: NetworkId, blockNumber?: bigint): Promise<ValidatorSets> {
@@ -119,12 +120,10 @@ export async function getValidators(network: NetworkId, ids: number[], blockNumb
         functionName: "getValidator" as const,
         args: [BigInt(id)] as const,
       })),
-      allowFailure: true,
+      allowFailure: false,
       blockNumber,
     });
-    res.forEach((r, j) => {
-      if (r.status !== "success") return;
-      const v = r.result;
+    res.forEach((v, j) => {
       out.push({
         id: chunk[j],
         authAddress: v[0],
@@ -150,8 +149,8 @@ export function isRegistered(v: ValidatorOnChain): boolean {
   return !(v.authAddress === "0x0000000000000000000000000000000000000000" && v.stake === "0" && /^0x0*$/.test(v.secpPubkey));
 }
 
-export async function getValidator(network: NetworkId, id: number): Promise<ValidatorOnChain | null> {
-  const [v] = await getValidators(network, [id]);
+export async function getValidator(network: NetworkId, id: number, blockNumber?: bigint): Promise<ValidatorOnChain | null> {
+  const [v] = await getValidators(network, [id], blockNumber);
   if (!v || !isRegistered(v)) return null;
   return v;
 }
@@ -174,44 +173,7 @@ export async function getAllValidators(network: NetworkId, atLeast = 0, blockNum
   return out;
 }
 
-/** Proposer (validator id) of each block in [from, to]. Runs `concurrency` eth_calls in parallel. */
-export async function getProposers(
-  network: NetworkId,
-  from: number,
-  to: number,
-  concurrency = 16,
-): Promise<Map<number, number>> {
-  const client = getClient(network);
-  const out = new Map<number, number>();
-  const blocks: number[] = [];
-  for (let b = from; b <= to; b++) blocks.push(b);
-  let idx = 0;
-  async function worker() {
-    while (idx < blocks.length) {
-      const b = blocks[idx++];
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          const id = await client.readContract({
-            address: PRE,
-            abi: STAKING_ABI,
-            functionName: "getProposerValId",
-            blockNumber: BigInt(b),
-          });
-          out.set(b, Number(id));
-          break;
-        } catch {
-          // Public gateways rate-limit bursts; back off briefly and retry before giving up
-          // on the block (callers treat missing blocks as unknown, not as zero).
-          if (attempt < 2) await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
-        }
-      }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(concurrency, blocks.length) }, worker));
-  return out;
-}
-
-export async function getDelegations(network: NetworkId, delegator: Address): Promise<number[]> {
+export async function getDelegations(network: NetworkId, delegator: Address, blockNumber?: bigint): Promise<number[]> {
   const client = getClient(network);
   const ids: number[] = [];
   let start = 0n;
@@ -221,18 +183,21 @@ export async function getDelegations(network: NetworkId, delegator: Address): Pr
       abi: STAKING_ABI,
       functionName: "getDelegations",
       args: [delegator, start],
+      blockNumber,
     });
     ids.push(...valIds.map(Number));
-    if (isDone || valIds.length === 0 || next <= start) break;
+    if (isDone) return ids;
+    if (valIds.length === 0 || next <= start) break;
     start = next;
   }
-  return ids;
+  throw new Error("Incomplete delegation pagination");
 }
 
 export async function getDelegatorPositions(
   network: NetworkId,
   delegator: Address,
   valIds: number[],
+  blockNumber?: bigint,
 ): Promise<DelegatorPosition[]> {
   if (valIds.length === 0) return [];
   const client = getClient(network);
@@ -243,12 +208,11 @@ export async function getDelegatorPositions(
       functionName: "getDelegator" as const,
       args: [BigInt(id), delegator] as const,
     })),
-    allowFailure: true,
+    allowFailure: false,
+    blockNumber,
   });
   const out: DelegatorPosition[] = [];
-  res.forEach((r, i) => {
-    if (r.status !== "success") return;
-    const d = r.result;
+  res.forEach((d, i) => {
     out.push({
       valId: valIds[i],
       stake: d[0].toString(),
@@ -264,7 +228,7 @@ export async function getDelegatorPositions(
 }
 
 /** Pending withdrawal requests for a delegator across the given validators (withdraw ids 0..255 are probed in one multicall per validator). */
-export async function getWithdrawals(network: NetworkId, delegator: Address, valIds: number[]): Promise<WithdrawalRequest[]> {
+export async function getWithdrawals(network: NetworkId, delegator: Address, valIds: number[], blockNumber?: bigint): Promise<WithdrawalRequest[]> {
   if (valIds.length === 0) return [];
   const client = getClient(network);
   const contracts = valIds.flatMap((id) =>
@@ -277,10 +241,8 @@ export async function getWithdrawals(network: NetworkId, delegator: Address, val
   );
   const out: WithdrawalRequest[] = [];
   for (let i = 0; i < contracts.length; i += 512) {
-    const res = await client.multicall({ contracts: contracts.slice(i, i + 512), allowFailure: true });
-    res.forEach((r, j) => {
-      if (r.status !== "success") return;
-      const [amount, , epoch] = r.result;
+    const res = await client.multicall({ contracts: contracts.slice(i, i + 512), allowFailure: false, blockNumber });
+    res.forEach(([amount, , epoch], j) => {
       if (amount === 0n) return;
       const k = i + j;
       out.push({ valId: valIds[Math.floor(k / 256)], withdrawId: k % 256, amount: amount.toString(), withdrawEpoch: Number(epoch) });
@@ -289,7 +251,7 @@ export async function getWithdrawals(network: NetworkId, delegator: Address, val
   return out;
 }
 
-export async function getDelegatorsOf(network: NetworkId, valId: number, maxPages = 5): Promise<{ delegators: Address[]; complete: boolean }> {
+export async function getDelegatorsOf(network: NetworkId, valId: number, maxPages = 5, blockNumber?: bigint): Promise<{ delegators: Address[]; complete: boolean }> {
   const client = getClient(network);
   const out: Address[] = [];
   let start: Address = "0x0000000000000000000000000000000000000000";
@@ -300,10 +262,11 @@ export async function getDelegatorsOf(network: NetworkId, valId: number, maxPage
       abi: STAKING_ABI,
       functionName: "getDelegators",
       args: [BigInt(valId), start],
+      blockNumber,
     });
     out.push(...addrs);
     if (isDone || addrs.length === 0 || next.toLowerCase() === start.toLowerCase()) {
-      complete = true;
+      complete = isDone;
       break;
     }
     start = next;
@@ -311,7 +274,7 @@ export async function getDelegatorsOf(network: NetworkId, valId: number, maxPage
   return { delegators: out, complete };
 }
 
-export async function getDelegatorStakes(network: NetworkId, valId: number, delegators: Address[]): Promise<{ address: Address; stake: string; unclaimedRewards: string }[]> {
+export async function getDelegatorStakes(network: NetworkId, valId: number, delegators: Address[], blockNumber?: bigint): Promise<{ address: Address; stake: string; unclaimedRewards: string }[]> {
   if (delegators.length === 0) return [];
   const client = getClient(network);
   const out: { address: Address; stake: string; unclaimedRewards: string }[] = [];
@@ -324,27 +287,12 @@ export async function getDelegatorStakes(network: NetworkId, valId: number, dele
         functionName: "getDelegator" as const,
         args: [BigInt(valId), a] as const,
       })),
-      allowFailure: true,
+      allowFailure: false,
+      blockNumber,
     });
     res.forEach((r, j) => {
-      if (r.status !== "success") return;
-      out.push({ address: chunk[j], stake: r.result[0].toString(), unclaimedRewards: r.result[2].toString() });
+      out.push({ address: chunk[j], stake: r[0].toString(), unclaimedRewards: r[2].toString() });
     });
   }
   return out;
-}
-
-/** Recent block headers (number, timestamp, tx count, gas) for block-time and proposer views. */
-export async function getRecentBlocks(network: NetworkId, count: number) {
-  const client = getClient(network);
-  const head = await client.getBlockNumber();
-  const numbers = Array.from({ length: count }, (_, i) => head - BigInt(i));
-  const blocks = await Promise.all(numbers.map((n) => client.getBlock({ blockNumber: n })));
-  return blocks.map((b) => ({
-    number: Number(b.number),
-    timestamp: Number(b.timestamp),
-    txCount: b.transactions.length,
-    gasUsed: b.gasUsed.toString(),
-    hash: b.hash,
-  }));
 }

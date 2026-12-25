@@ -6,7 +6,7 @@ export function json(data: unknown, maxAge: number, status = 200) {
     status,
     headers: {
       "access-control-allow-origin": "*",
-      "cache-control": `public, s-maxage=${maxAge}, stale-while-revalidate=${maxAge * 2}`,
+      "cache-control": maxAge > 0 ? `public, max-age=0, s-maxage=${maxAge}, must-revalidate` : "no-store",
     },
   });
 }

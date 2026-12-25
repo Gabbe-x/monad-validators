@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { NetworkId } from "@/lib/chains";
+import { isAddress, isValidatorId } from "@/lib/format";
 
 export function SearchBox({ network, large = false }: { network: NetworkId; large?: boolean }) {
   const router = useRouter();
@@ -10,13 +11,15 @@ export function SearchBox({ network, large = false }: { network: NetworkId; larg
   function submit(e: React.FormEvent) {
     e.preventDefault();
     const v = q.trim();
-    if (/^0x[0-9a-fA-F]{40}$/.test(v)) router.push(`/${network}/delegator/${v.toLowerCase()}`);
-    else if (/^\d+$/.test(v)) router.push(`/${network}/validator/${v}`);
+    const id = v.replace(/^#/, "");
+    if (isAddress(v)) router.push(`/${network}/delegator/${v.toLowerCase()}`);
+    else if (isValidatorId(id)) router.push(`/${network}/validator/${Number(id)}`);
     else if (v) router.push(`/${network}?q=${encodeURIComponent(v)}`);
   }
   return (
     <form onSubmit={submit} className={large ? "w-full" : "hidden md:block"}>
       <input
+        aria-label="Search for a validator or delegator"
         value={q}
         onChange={(e) => setQ(e.target.value)}
         placeholder={large ? "Delegator address (0x…), validator id or name" : "Address, validator id or name"}

@@ -22,22 +22,24 @@ export default async function ApiDocs({ params }: { params: Promise<{ network: s
         <h1 className="text-2xl font-semibold">JSON API</h1>
         <p className="mt-2 text-sm text-muted">
           Every page on this site is backed by a JSON endpoint. Responses are cached on the server for the listed time and served with CORS headers, so they can be
-          used directly from browsers, bots and dashboards. Amounts are in MON unless a field name ends in <code>Wei</code>; raw on-chain values inside{" "}
+          used directly from browsers, bots and dashboards. Amounts are in MON unless a field name ends in <code>Wei</code>. Raw on-chain values inside{" "}
           <code>onchain</code> are wei as decimal strings.
         </p>
         <div className="card mt-6 divide-y divide-line">
           {endpoints.map((e) => (
             <div key={e.path} className="px-4 py-3">
-              <a className="font-mono text-sm text-accent-2 hover:underline" href={e.path}>{e.path}</a>
+              <a className="break-all font-mono text-sm text-accent-2 hover:underline" href={e.path}>{e.path}</a>
               <div className="mt-1 text-sm text-muted">{e.desc} <span className="text-xs">· cache {e.cache}</span></div>
             </div>
           ))}
         </div>
         <h2 className="mt-8 text-lg font-semibold">History data</h2>
         <p className="mt-2 text-sm text-muted">
-          Block-production history is collected every 10 minutes by a GitHub Actions job and published as a single JSON file per network on the{" "}
-          <a className="text-accent-2 hover:underline" href="https://github.com/Gabbe-x/monad-validators/tree/data">data branch</a> of the repository:
-          hourly proposer counts for 7 days, per-epoch totals and stake snapshots for 30 epochs, and the validator registry.
+          GitHub Actions requests a collection every 10 minutes. Runs may be delayed. Check <code>history.lastObservedAt</code>
+          {" "}and <code>history.hourlyCoverage</code> separately from the live head. The{" "}
+          <a className="text-accent-2 hover:underline" href="https://github.com/Gabbe-x/monad-validators/tree/data">data branch</a>{" "}
+          includes hourly proposer counts for 7 days, stake snapshots for 30 epochs and the validator registry.
+          Each file lists the remaining unobserved ranges in <code>scan.gaps</code>.
         </p>
         <pre className="card mt-3 overflow-x-auto p-4 text-xs">{`https://raw.githubusercontent.com/Gabbe-x/monad-validators/data/${network}.json`}</pre>
       </main>
