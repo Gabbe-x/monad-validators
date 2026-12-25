@@ -24,11 +24,12 @@ export const NETWORKS: Record<NetworkId, Network> = {
     name: "Monad Mainnet",
     chainId: 143,
     rpcs: [
-      "https://rpc.monad.xyz",
-      "https://rpc.ankr.com/monad_mainnet",
+      // The mainnet docs reserve MF public gateways for basic use. Prefer
+      // archive-capable providers for the explorer and historical stake reads.
       "https://monad-mainnet.drpc.org",
-      "https://rpc-mainnet.monadinfra.com",
       "https://monad.gateway.tenderly.co",
+      "https://rpc2.monad.xyz",
+      "https://rpc3.monad.xyz",
     ],
     explorer: {
       name: "MonadVision",

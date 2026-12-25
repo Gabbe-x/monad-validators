@@ -16,6 +16,8 @@ The explorer combines live data from the [Monad staking precompile](https://docs
 
 **Live state.** The app reads the epoch, sets and stakes at one pinned block. A warm server coalesces requests for 20 seconds for live proposals, 30 seconds for delegator views and 60 seconds for overviews, validators and epoch pages. Public JSON responses also carry a shared cache lifetime. Check `head.timestamp` for the chain observation time.
 
+The mainnet client prefers archive providers for historical calls. It excludes the foundation gateways designated for basic usage in the [mainnet network guide](https://docs.monad.xyz/developer-essentials/network-information). Public gateways can throttle traffic. Each collector worker is paced to five log queries per second, with at most three workers per network.
+
 **Active set.** At the boundary the contract saves the current consensus view in the snapshot and prepares the next one. During the delay the snapshot still determines rewards. The app follows [the contract’s this_epoch_view](https://github.com/category-labs/monad/blob/main/category/execution/monad/staking/staking_contract.hpp) for active stake and membership. Outside the delay, `inNextSet` is null. The raw snapshot then belongs to a previous epoch.
 
 **Production.** The collector reads [ValidatorRewarded](https://docs.monad.xyz/reference/staking/api#validatorrewarded) logs in ranges of up to 100 blocks. The [system sender](https://github.com/category-labs/monad/blob/main/category/execution/monad/system_sender.hpp) filter excludes external rewards. Each observation carries a block time, epoch and validator ID. Isolated holes are checked against `getProposerValId` and `getEpoch`. Newly observed epochs get their own active stake snapshots.
